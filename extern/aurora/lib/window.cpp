@@ -322,7 +322,13 @@ const AuroraEvent* poll_events() {
   gamepad::set_mouse_scroll(0, 0);
   if (is_paused()) {
     ZoneScopedN("SDL_WaitEvent (paused)");
-    if (SDL_WaitEvent(&event)) {
+    if (is_embedded()) {
+      // The host leaves the background without an SDL event, so look again
+      // shortly instead of waiting for one.
+      if (SDL_WaitEventTimeout(&event, 50)) {
+        process_event(event);
+      }
+    } else if (SDL_WaitEvent(&event)) {
       process_event(event);
     } else {
       Log.warn("SDL_WaitEvent failed: {}", SDL_GetError());
