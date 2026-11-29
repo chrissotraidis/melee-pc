@@ -804,6 +804,8 @@ static void copy_path(char* out, size_t size, const char* in, bool trailing_slas
 }
 
 static bool engine_initialize(const MeleeEngineConfig* host) {
+    /* SDL's own main() normally declares this; the host app has its own. */
+    SDL_SetMainReady();
     /* MEM1 first, before graphics drivers fragment the address space. */
     OSInit();
     s_pristine_size = (size_t)(__melee_data_end - __melee_data_start);
