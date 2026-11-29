@@ -31,6 +31,10 @@ def main():
             return result.returncode
         if sources[0].name not in exclusions(args.exclude_script):
             rewrite(output)
+        else:
+            # Engine-owned game state stays out of rollback snapshots, but an
+            # embedded host's reboot (src/pc/engine.h) still restores it.
+            rewrite(output, '__melee_xdata', '__melee_xbss')
         return 0
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         if output is not None:

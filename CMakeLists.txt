@@ -410,6 +410,46 @@ if (NOT WIN32 AND NOT APPLE)
 endif()
 
 set_target_properties(melee PROPERTIES OUTPUT_NAME melee)
+
+# ---- Embedded engine library (src/pc/engine.h) -----------------------------
+# A host application such as MeleePad loads this instead of running melee: it
+# renders into the host's CAMetalLayer and exports only the melee_engine_* API,
+# so its own copies of SDL, zlib and friends stay private to the library.
+option(MELEE_ENGINE_LIBRARY "Build the embeddable melee_engine library" OFF)
+if (MELEE_ENGINE_LIBRARY)
+    set(MELEE_ENGINE_SOURCES ${PC_SOURCES})
+    list(REMOVE_ITEM MELEE_ENGINE_SOURCES src/pc/ios_dialog.m)
+    add_library(melee_engine SHARED ${MELEE_ENGINE_SOURCES})
+    if (APPLE)
+        target_sources(melee_engine PRIVATE src/pc/melee_state_macho.c)
+    endif ()
+    target_include_directories(melee_engine PRIVATE extern/monocypher)
+    target_compile_definitions(melee_engine PRIVATE MELEE_EMBEDDED=1 MELEE_STATE_SECTIONS=1)
+    target_compile_options(melee_engine PRIVATE ${MELEE_FP_FLAGS})
+    target_link_libraries(melee_engine PRIVATE melee_game ${AURORA_SDL3_TARGET}
+        ${MELEE_CRYPTO_LIBS} ${MELEE_NETWORK_LIBS})
+    if (APPLE)
+        target_link_libraries(melee_engine PRIVATE
+            "-framework Metal"
+            "-framework QuartzCore"
+            "-framework AudioToolbox"
+            "-framework Foundation"
+            "-framework CoreGraphics")
+        if (IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
+            target_link_libraries(melee_engine PRIVATE
+                "-framework UIKit"
+                "-framework CoreHaptics"
+                "-framework GameController"
+                "-framework UniformTypeIdentifiers")
+        endif ()
+        target_link_options(melee_engine PRIVATE
+            "-Wl,-exported_symbols_list,${CMAKE_CURRENT_SOURCE_DIR}/platforms/engine/exports.txt")
+        set_target_properties(melee_engine PROPERTIES
+            OUTPUT_NAME melee_engine
+            INSTALL_NAME_DIR "@rpath"
+            BUILD_WITH_INSTALL_NAME_DIR ON)
+    endif ()
+endif ()
 if (IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS")
     set_target_properties(melee PROPERTIES
         MACOSX_BUNDLE TRUE

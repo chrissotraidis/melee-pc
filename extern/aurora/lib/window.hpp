@@ -40,6 +40,11 @@ SDL_Window* get_sdl_window();
 SDL_Renderer* get_sdl_renderer();
 bool is_paused() noexcept;
 bool is_presentable() noexcept;
+bool is_embedded() noexcept;
+void set_external_surface_size(uint32_t width, uint32_t height, uint32_t pixelWidth, uint32_t pixelHeight,
+                               float scale) noexcept;
+void set_external_backgrounded(bool backgrounded) noexcept;
+void set_external_metal_layer(void* layer) noexcept;
 void set_surface_ready(bool ready) noexcept;
 void set_title(const char* title);
 void set_fullscreen(bool fullscreen);

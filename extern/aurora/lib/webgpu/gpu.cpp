@@ -795,6 +795,16 @@ static void release_surface_locked() noexcept {
 }
 
 static bool create_surface() {
+  if (window::is_embedded()) {
+    window::SurfaceLock surfaceLock;
+    release_surface_locked();
+    g_surface = create_metal_layer_surface(g_instance, g_config.externalMetalLayer, "Surface");
+    if (!g_surface) {
+      Log.error("Failed to create surface for the host's Metal layer");
+      return false;
+    }
+    return true;
+  }
   SDL_Window* window = window::get_sdl_window();
   if (window == nullptr) {
     Log.error("Failed to create surface: no window");
@@ -1267,7 +1277,7 @@ bool refresh_surface(bool recreate) {
   uint32_t height = g_graphicsConfig.surfaceConfiguration.height;
   uint32_t nativeWidth = width;
   uint32_t nativeHeight = height;
-  if (window::get_sdl_window() != nullptr) {
+  if (window::get_sdl_window() != nullptr || window::is_embedded()) {
     const auto size = window::get_window_size();
     width = size.fb_width;
     height = size.fb_height;

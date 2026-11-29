@@ -2290,6 +2290,22 @@ extern "C" void pc_menu_init(SDL_Window* window) {
     port_menu.document->AddEventListener(Rml::EventId::Focus, &port_menu, true);
     aurora_set_resampler(static_cast<AuroraSampler>(prefs.filter_mode));
 }
+/* Embedded hosts have no RmlUi menu: apply the saved runtime settings the F1
+ * menu would have applied, and take the host's own values for the rest. */
+extern "C" void pc_launcher_apply_runtime_prefs(void) {
+    pc_widescreen_set_mode(prefs.widescreen);
+    VISetFrameBufferScale(prefs.render_scale);
+    pc_audio_set_volume(prefs.mute ? 0 : prefs.volume);
+    pc_audio_set_music_volume(prefs.music_volume);
+    pc_audio_set_sfx_volume(prefs.sfx_volume);
+    pc_audio_set_reverb(prefs.reverb);
+    aurora_set_resampler(static_cast<AuroraSampler>(prefs.filter_mode));
+}
+extern "C" void pc_launcher_set_host_prefs(float render_scale, int widescreen, bool unlock_all) {
+    prefs.render_scale = render_scale;
+    prefs.widescreen = widescreen;
+    prefs.unlock_all = unlock_all;
+}
 extern "C" void pc_menu_toggle(void) {
     port_menu.toggle();
 }

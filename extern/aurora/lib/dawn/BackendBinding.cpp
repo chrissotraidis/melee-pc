@@ -68,4 +68,26 @@ wgpu::Surface create_window_surface(const wgpu::Instance& instance, SDL_Window* 
   return instance.CreateSurface(&descriptor);
 }
 
+wgpu::Surface create_metal_layer_surface(const wgpu::Instance& instance, void* layer, const char* label) {
+#if defined(SDL_PLATFORM_MACOS) || defined(SDL_PLATFORM_IOS) || defined(SDL_PLATFORM_TVOS)
+  if (!instance || layer == nullptr) {
+    return nullptr;
+  }
+  const auto chainedDescriptor = utils::SurfaceDescriptorForMetalLayer(layer);
+  if (!chainedDescriptor) {
+    return nullptr;
+  }
+  const wgpu::SurfaceDescriptor descriptor{
+      .nextInChain = chainedDescriptor.get(),
+      .label = label,
+  };
+  return instance.CreateSurface(&descriptor);
+#else
+  (void)instance;
+  (void)layer;
+  (void)label;
+  return nullptr;
+#endif
+}
+
 } // namespace aurora::webgpu

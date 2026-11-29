@@ -465,6 +465,7 @@ static void pc_env_file_bootstrap(void) {
     }
 }
 
+#ifndef MELEE_EMBEDDED
 MELEE_EXPORT int main(int argc, char* argv[]) {
     melee_install_crash_handler(); /* before anything can crash */
     pc_env_file_bootstrap();       /* before anything calls getenv() */
@@ -702,3 +703,294 @@ MELEE_EXPORT int main(int argc, char* argv[]) {
     pc_shutdown_once();
     return rc;
 }
+#endif
+
+#ifdef MELEE_EMBEDDED
+/* ---- embedded engine (src/pc/engine.h) -------------------------------------
+ * The host owns the app: its view's CAMetalLayer, its main thread, controllers
+ * and lifecycle. melee_engine_run() boots the game on the host's engine thread
+ * and returns when the host asks it to stop. The next call boots the game
+ * again in the same process: game globals come back from a copy taken before
+ * the first boot, MEM1 and ARAM are cleared, and the platform layer forgets
+ * the previous session's alarms, card completions and video state. */
+#include "pc/discfont.h"
+#include "pc/engine.h"
+#include "pc/melee_state.h"
+#include <aurora/gfx.h>
+#include <dolphin/arq.h>
+#include <dolphin/pad.h>
+#include <dolphin/vi.h>
+#include <pthread.h>
+#include <setjmp.h>
+#include <stdatomic.h>
+
+u32 pc_gm_routing_word(void);
+void pc_widescreen_set_mode(int mode);
+void pc_vi_reset_for_reboot(void);
+void pc_os_reset_for_reboot(void);
+void aurora_os_reset_memory_for_reboot(void);
+void aurora_ar_reset_for_reboot(void);
+void aurora_set_external_metal_layer(void* layer);
+void pc_slp_end_session(void);
+void pc_slp_play_reset_for_reboot(void);
+
+static jmp_buf s_engine_exit;
+static bool s_engine_ready;
+static bool s_engine_booted;
+static atomic_bool s_engine_running;
+static atomic_bool s_engine_stop;
+static atomic_bool s_engine_paused;
+static unsigned char* s_pristine_data;
+static size_t s_pristine_size;
+static unsigned char* s_pristine_xdata;
+static size_t s_pristine_xsize;
+static AuroraConfig s_engine_config;
+static char s_engine_user[1024], s_engine_cache[1024], s_engine_resources[1024];
+
+static pthread_mutex_t s_pad_mutex = PTHREAD_MUTEX_INITIALIZER;
+static MeleeEnginePad s_pads[PAD_CHANMAX];
+static bool s_pads_dirty;
+
+static float s_render_scale = 1.0f;
+static int s_aspect_mode = 0;
+static bool s_unlock_all = false;
+
+bool pc_engine_is_paused(void) {
+    return atomic_load(&s_engine_paused) && !atomic_load(&s_engine_stop);
+}
+
+void pc_engine_unwind(void) {
+    longjmp(s_engine_exit, 1);
+}
+
+/* Game thread, once per frame: hand the host's latest pads to PADRead. */
+void pc_engine_apply_input(void) {
+    MeleeEnginePad pads[PAD_CHANMAX];
+    pthread_mutex_lock(&s_pad_mutex);
+    const bool dirty = s_pads_dirty;
+    memcpy(pads, s_pads, sizeof pads);
+    s_pads_dirty = false;
+    pthread_mutex_unlock(&s_pad_mutex);
+    if (!dirty) {
+        return;
+    }
+    for (u32 port = 0; port < PAD_CHANMAX; port++) {
+        if (!pads[port].connected) {
+            PADClearVirtualStatus(port);
+            continue;
+        }
+        PADStatus status;
+        memset(&status, 0, sizeof status);
+        status.button = pads[port].buttons;
+        status.stickX = pads[port].stick_x;
+        status.stickY = pads[port].stick_y;
+        status.substickX = pads[port].substick_x;
+        status.substickY = pads[port].substick_y;
+        status.triggerLeft = pads[port].trigger_l;
+        status.triggerRight = pads[port].trigger_r;
+        PADSetVirtualStatus(port, &status);
+    }
+}
+
+static void copy_path(char* out, size_t size, const char* in, bool trailing_slash) {
+    snprintf(out, size, "%s", in != NULL ? in : "");
+    const size_t length = strlen(out);
+    if (trailing_slash && length > 0 && length + 1 < size && out[length - 1] != '/') {
+        out[length] = '/';
+        out[length + 1] = '\0';
+    }
+}
+
+static bool engine_initialize(const MeleeEngineConfig* host) {
+    /* MEM1 first, before graphics drivers fragment the address space. */
+    OSInit();
+    s_pristine_size = (size_t)(__melee_data_end - __melee_data_start);
+    s_pristine_data = malloc(s_pristine_size > 0 ? s_pristine_size : 1);
+    if (s_pristine_data == NULL) {
+        return false;
+    }
+    memcpy(s_pristine_data, __melee_data_start, s_pristine_size);
+    s_pristine_xsize = (size_t)(__melee_xdata_end - __melee_xdata_start);
+    s_pristine_xdata = malloc(s_pristine_xsize > 0 ? s_pristine_xsize : 1);
+    if (s_pristine_xdata == NULL) {
+        return false;
+    }
+    memcpy(s_pristine_xdata, __melee_xdata_start, s_pristine_xsize);
+
+    copy_path(s_engine_user, sizeof s_engine_user, host->user_dir, false);
+    copy_path(s_engine_cache, sizeof s_engine_cache, host->cache_dir, false);
+    copy_path(s_engine_resources, sizeof s_engine_resources, host->resources_dir, true);
+    s_engine_config = (AuroraConfig){
+        .appName = "MeleePad",
+        .userPath = s_engine_user,
+        .resourcesPath = s_engine_resources,
+        .cachePath = s_engine_cache,
+        .msaa = 1,
+        .maxTextureAnisotropy = 16,
+        .vsync = true,
+        .logLevel = getenv("MELEE_DEBUG") ? LOG_DEBUG : LOG_INFO,
+        .windowWidth = 1280,
+        .windowHeight = 960,
+        .logCallback = log_callback,
+        .desiredBackend = BACKEND_METAL,
+        .mem1Size = PC_MEM1_SIZE,
+        .mem2Size = PC_ARAM_SIZE,
+    };
+    pc_launcher_configure(&s_engine_config);
+    s_engine_config.desiredBackend = BACKEND_METAL;
+    s_engine_config.externalMetalLayer = host->metal_layer;
+    const AuroraInfo info = aurora_initialize(0, NULL, &s_engine_config);
+    pc_log_line("engine: graphics backend %s, adapter %s", backend_name(info.backend),
+        info.adapterName);
+    pc_platform_init();
+    return true;
+}
+
+static void engine_reset_for_reboot(void) {
+    memcpy(__melee_data_start, s_pristine_data, s_pristine_size);
+    memset(__melee_bss_start, 0, (size_t)(__melee_bss_end - __melee_bss_start));
+    memcpy(__melee_xdata_start, s_pristine_xdata, s_pristine_xsize);
+    memset(__melee_xbss_start, 0, (size_t)(__melee_xbss_end - __melee_xbss_start));
+    aurora_os_reset_memory_for_reboot();
+    aurora_ar_reset_for_reboot();
+    pc_os_reset_for_reboot();
+    pc_vi_reset_for_reboot();
+    pc_slp_play_reset_for_reboot();
+}
+
+static void engine_end_session(void) {
+    pc_slp_end_session();
+    pc_net_match_stop();
+    pc_net_disconnect();
+    pc_lan_stop();
+    AXQuit();
+    ARQReset();
+    aurora_dvd_close();
+}
+
+int melee_engine_run(const MeleeEngineConfig* host) {
+    if (host == NULL || host->disc_path == NULL || host->metal_layer == NULL) {
+        return 1;
+    }
+    atomic_store(&s_engine_stop, false);
+    pc_exit_requested = false;
+    aurora_set_external_surface_size(
+        host->width, host->height, host->pixel_width, host->pixel_height, host->scale);
+    if (!s_engine_ready) {
+        if (!engine_initialize(host)) {
+            return 1;
+        }
+        s_engine_ready = true;
+    } else {
+        aurora_set_external_metal_layer(host->metal_layer);
+        if (s_engine_booted) {
+            engine_reset_for_reboot();
+        }
+    }
+    if (!aurora_dvd_open(host->disc_path)) {
+        aurora_dvd_close();
+        pc_log_line("engine: could not open the disc image");
+        return 2;
+    }
+    pc_load_disc_fonts(host->disc_path);
+    /* Build the known pipelines before the first game frame, as the launcher's
+     * Play button does; a draw whose pipeline is not ready is skipped. */
+    while (!atomic_load(&s_engine_stop) && aurora_wait_pipelines(8) > 0) {
+        aurora_update();
+        if (aurora_begin_frame()) {
+            aurora_end_frame();
+        }
+    }
+    pc_launcher_set_host_prefs(s_render_scale, s_aspect_mode, s_unlock_all);
+    pc_launcher_apply_runtime_prefs();
+    aurora_card_set_present(host->memory_card);
+    s_engine_booted = true;
+    atomic_store(&s_engine_running, true);
+    if (!atomic_load(&s_engine_stop) && setjmp(s_engine_exit) == 0) {
+        melee_main();
+    }
+    atomic_store(&s_engine_running, false);
+    engine_end_session();
+    pc_log_line("engine: session ended at retrace %u", VIGetRetraceCount());
+    return 0;
+}
+
+void melee_engine_stop(void) {
+    atomic_store(&s_engine_stop, true);
+    pc_exit_requested = true;
+}
+
+bool melee_engine_running(void) {
+    return atomic_load(&s_engine_running);
+}
+
+void melee_engine_set_surface_size(
+    uint32_t width, uint32_t height, uint32_t pixel_width, uint32_t pixel_height, float scale) {
+    aurora_set_external_surface_size(width, height, pixel_width, pixel_height, scale);
+}
+
+void melee_engine_set_backgrounded(bool backgrounded) {
+    aurora_set_external_backgrounded(backgrounded);
+}
+
+void melee_engine_set_paused(bool paused) {
+    atomic_store(&s_engine_paused, paused);
+}
+
+void melee_engine_set_pad(int port, const MeleeEnginePad* pad) {
+    if (port < 0 || port >= PAD_CHANMAX || pad == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&s_pad_mutex);
+    s_pads[port] = *pad;
+    s_pads_dirty = true;
+    pthread_mutex_unlock(&s_pad_mutex);
+}
+
+void melee_engine_set_render_scale(float scale) {
+    s_render_scale = scale >= 0.f ? scale : 0.f;
+    pc_launcher_set_host_prefs(s_render_scale, s_aspect_mode, s_unlock_all);
+    if (s_engine_ready) {
+        VISetFrameBufferScale(s_render_scale);
+    }
+}
+
+void melee_engine_set_aspect_mode(int mode) {
+    s_aspect_mode = mode >= 0 && mode <= 2 ? mode : 0;
+    pc_launcher_set_host_prefs(s_render_scale, s_aspect_mode, s_unlock_all);
+    if (s_engine_ready) {
+        pc_widescreen_set_mode(s_aspect_mode);
+    }
+}
+
+void melee_engine_set_unlock_all(bool enabled) {
+    s_unlock_all = enabled;
+    pc_launcher_set_host_prefs(s_render_scale, s_aspect_mode, s_unlock_all);
+}
+
+double melee_engine_fps(void) {
+    return s_engine_ready ? (double)aurora_get_fps() : 0.0;
+}
+
+uint32_t melee_engine_frame_count(void) {
+    return VIGetRetraceCount();
+}
+
+uint32_t melee_engine_pending_pipelines(void) {
+    return s_engine_ready ? aurora_wait_pipelines(0) : 0;
+}
+
+uint32_t melee_engine_game_state(void) {
+    return atomic_load(&s_engine_running) ? pc_gm_routing_word() : 0;
+}
+
+void melee_engine_framebuffer_size(uint32_t* width, uint32_t* height) {
+    const AuroraWindowSize size = s_engine_ready ? aurora_get_window_size() : (AuroraWindowSize){0};
+    if (width != NULL) {
+        *width = size.fb_width;
+    }
+    if (height != NULL) {
+        *height = size.fb_height;
+    }
+}
+#endif

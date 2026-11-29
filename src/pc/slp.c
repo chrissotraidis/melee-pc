@@ -249,6 +249,11 @@ static void on_exit_finish(void) {
     slp_writer_shutdown();
 }
 
+/* Embedded hosts end a session without exiting: close the open recording. */
+void pc_slp_end_session(void) {
+    finish("exit");
+}
+
 void pc_slp_match_start(const struct StartMeleeData* data) {
     if (s_rec) {
         finish("a new match began"); /* the last scene left without its exit hook */

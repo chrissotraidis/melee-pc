@@ -32,6 +32,58 @@ for arg in cmd_args:
 if not is_decomp:
     os.execv(compiler, [compiler] + cmd_args)
 
+if sys.platform == 'darwin':
+    # macOS host: Homebrew's Darwin GCC already emits Mach-O assembly with
+    # Apple's arm64 ABI. Drop its macOS build-version directive and let clang
+    # assemble the object for iOS.
+    darwin_gcc = os.environ.get('GCC_BIN')
+    if not darwin_gcc:
+        for ver in range(20, 12, -1):
+            darwin_gcc = shutil.which(f'gcc-{ver}')
+            if darwin_gcc:
+                break
+    if not darwin_gcc:
+        sys.exit('gcc_ios_launcher: no Homebrew GCC found. `brew install gcc` or set GCC_BIN.')
+    sdk = os.environ.get('IOS_SDK_PATH') or os.environ.get('SDKROOT')
+    deployment = os.environ.get('IPHONEOS_DEPLOYMENT_TARGET', '14.0')
+    output = None
+    gcc_args = []
+    skip = False
+    for i, arg in enumerate(cmd_args):
+        if skip:
+            skip = False
+            continue
+        if arg in ('-arch', '-isysroot', '-target'):
+            if arg == '-isysroot' and i + 1 < len(cmd_args) and not sdk:
+                sdk = cmd_args[i + 1]
+            skip = True
+            continue
+        if arg == '-o':
+            output = cmd_args[i + 1]
+            skip = True
+            continue
+        if (arg.startswith('--target=') or arg.startswith('-mios-version-min')
+                or arg.startswith('-miphoneos-version-min') or arg == '-c'
+                or arg in ('-fcolor-diagnostics', '-Wno-unknown-warning-option',
+                           '-Wno-unknown-attributes', '-Werror=format-security')):
+            continue
+        gcc_args.append(arg)
+    if not sdk or not output:
+        sys.exit('gcc_ios_launcher: missing iOS SDK or output path')
+    with tempfile.TemporaryDirectory() as tmp:
+        asm = os.path.join(tmp, 'out.s')
+        res = subprocess.run([darwin_gcc, '-S', '-isysroot', sdk, '-fexec-charset=CP932',
+                              '-Wno-scalar-storage-order'] + gcc_args + ['-o', asm])
+        if res.returncode != 0:
+            sys.exit(res.returncode)
+        with open(asm, encoding='utf-8', errors='surrogateescape') as f:
+            lines = [line for line in f if not line.lstrip().startswith('.build_version')]
+        with open(asm, 'w', encoding='utf-8', errors='surrogateescape') as f:
+            f.writelines(lines)
+        res = subprocess.run([compiler, f'--target=arm64-apple-ios{deployment}', '-isysroot', sdk,
+                              '-c', asm, '-o', output])
+        sys.exit(res.returncode)
+
 gcc_bin = os.environ.get('GCC_AARCH64_BIN') or '/home/sian/toolchains/gcc-aarch64/usr/bin/aarch64-linux-gnu-gcc'
 if not os.path.exists(gcc_bin):
     for candidate in ('aarch64-linux-gnu-gcc-14', 'aarch64-linux-gnu-gcc-13', 'aarch64-linux-gnu-gcc'):

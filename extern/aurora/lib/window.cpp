@@ -60,6 +60,12 @@ std::atomic_bool g_surfaceReady = true;
 #endif
 bool g_lastPaused = false;
 bool g_gotFocus = false;
+// Embedded hosts (AuroraConfig::externalMetalLayer) report their layer size here.
+std::atomic_uint32_t g_externalWidth = 0;
+std::atomic_uint32_t g_externalHeight = 0;
+std::atomic_uint32_t g_externalPixelWidth = 0;
+std::atomic_uint32_t g_externalPixelHeight = 0;
+std::atomic<float> g_externalScale = 1.f;
 
 void retain_event_strings(SDL_Event& event) {
   switch (event.type) {
@@ -343,6 +349,9 @@ const AuroraEvent* poll_events() {
 }
 
 bool create_window(AuroraBackend backend) {
+  if (is_embedded()) {
+    return true;
+  }
   SDL_WindowFlags flags = SDL_WINDOW_HIGH_PIXEL_DENSITY;
 #ifdef __EMSCRIPTEN__
   // Browser launchers choose a render budget in physical pixels. Applying
@@ -437,6 +446,11 @@ void show_window() {
 }
 
 bool initialize() {
+  if (is_embedded()) {
+    // The host owns the view, the main thread, controllers and lifecycle.
+    TRY(SDL_InitSubSystem(SDL_INIT_EVENTS), "Error initializing SDL: {}", SDL_GetError());
+    return true;
+  }
   /* We don't want to initialize anything input related here, otherwise the add events will get lost to the void */
   TRY(SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight"), "Error setting {}: {}", SDL_HINT_ORIENTATIONS,
       SDL_GetError());
@@ -475,7 +489,9 @@ bool initialize_event_watch() {
 void shutdown() {
   SDL_RemoveEventWatch(lifecycle_event_watch, nullptr);
   destroy_window();
-  TRY_WARN(SDL_EnableScreenSaver(), "Error enabling screensaver: {}", SDL_GetError());
+  if (!is_embedded()) {
+    TRY_WARN(SDL_EnableScreenSaver(), "Error enabling screensaver: {}", SDL_GetError());
+  }
   SDL_Quit();
 }
 
@@ -484,7 +500,12 @@ AuroraWindowSize get_window_size() {
   int height = 0;
   int native_fb_w = 0;
   int native_fb_h = 0;
-  if (g_window != nullptr) {
+  if (is_embedded()) {
+    width = static_cast<int>(g_externalWidth.load(std::memory_order_acquire));
+    height = static_cast<int>(g_externalHeight.load(std::memory_order_acquire));
+    native_fb_w = static_cast<int>(g_externalPixelWidth.load(std::memory_order_acquire));
+    native_fb_h = static_cast<int>(g_externalPixelHeight.load(std::memory_order_acquire));
+  } else if (g_window != nullptr) {
     if (!SDL_GetWindowSize(g_window, &width, &height)) {
       Log.warn("Failed to get window size: {}", SDL_GetError());
     }
@@ -528,7 +549,12 @@ AuroraWindowSize get_window_size() {
     }
   }
 
-  const float scale = (g_window != nullptr) ? SDL_GetWindowDisplayScale(g_window) : 1.0f;
+  float scale = 1.0f;
+  if (is_embedded()) {
+    scale = g_externalScale.load(std::memory_order_acquire);
+  } else if (g_window != nullptr) {
+    scale = SDL_GetWindowDisplayScale(g_window);
+  }
   return {
       .width = static_cast<uint32_t>(width),
       .height = static_cast<uint32_t>(height),
@@ -545,6 +571,9 @@ SDL_Window* get_sdl_window() { return g_window; }
 SDL_Renderer* get_sdl_renderer() { return g_renderer; }
 
 bool is_paused() noexcept {
+  if (is_embedded()) {
+    return !is_presentable();
+  }
   if (!is_presentable()) {
     return true;
   }
@@ -561,6 +590,11 @@ bool is_paused() noexcept {
 }
 
 bool is_presentable() noexcept {
+  if (is_embedded()) {
+    return !g_backgrounded.load(std::memory_order_acquire) && g_surfaceReady.load(std::memory_order_acquire) &&
+           g_externalPixelWidth.load(std::memory_order_acquire) > 0 &&
+           g_externalPixelHeight.load(std::memory_order_acquire) > 0;
+  }
   if (g_window == nullptr || g_backgrounded.load(std::memory_order_acquire) ||
       !g_surfaceReady.load(std::memory_order_acquire)) {
     return false;
@@ -579,6 +613,35 @@ bool is_presentable() noexcept {
 void set_surface_ready(bool ready) noexcept {
   g_surfaceReady.store(ready, std::memory_order_release);
   time::internal::set_pause_reason(time::internal::PauseReason::Surface, !ready);
+}
+
+bool is_embedded() noexcept { return g_config.externalMetalLayer != nullptr; }
+
+void set_external_surface_size(uint32_t width, uint32_t height, uint32_t pixelWidth, uint32_t pixelHeight,
+                               float scale) noexcept {
+  g_externalWidth.store(width, std::memory_order_release);
+  g_externalHeight.store(height, std::memory_order_release);
+  g_externalPixelWidth.store(pixelWidth, std::memory_order_release);
+  g_externalPixelHeight.store(pixelHeight, std::memory_order_release);
+  g_externalScale.store(scale > 0.f ? scale : 1.f, std::memory_order_release);
+  if (g_sdlCustomEventsStart != 0) {
+    request_frame_buffer_resize();
+  }
+}
+
+void set_external_backgrounded(bool backgrounded) noexcept {
+  g_backgrounded.store(backgrounded, std::memory_order_release);
+  time::internal::set_pause_reason(time::internal::PauseReason::Background, backgrounded);
+}
+
+void set_external_metal_layer(void* layer) noexcept {
+  if (g_config.externalMetalLayer == layer) {
+    return;
+  }
+  g_config.externalMetalLayer = layer;
+  if (g_sdlCustomEventsStart != 0) {
+    push_custom_event(CustomEvent::RefreshSurface);
+  }
 }
 
 SurfaceLock::SurfaceLock() noexcept {
@@ -628,7 +691,7 @@ static void push_future_resize_event() {
 }
 
 void request_frame_buffer_resize() {
-  if (g_window != nullptr) {
+  if (g_window != nullptr || is_embedded()) {
     // Defer so that we don't try to reconfigure the surface in the middle of game logic.
     push_future_resize_event();
   }

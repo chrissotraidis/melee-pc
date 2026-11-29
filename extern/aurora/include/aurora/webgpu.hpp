@@ -10,6 +10,9 @@ namespace aurora::webgpu {
 /// The SDL window must remain alive until the surface is released.
 wgpu::Surface create_window_surface(const wgpu::Instance& instance, SDL_Window* window, const char* label = nullptr);
 
+/// Creates an unconfigured WebGPU surface for a host-owned CAMetalLayer (Apple only).
+wgpu::Surface create_metal_layer_surface(const wgpu::Instance& instance, void* layer, const char* label = nullptr);
+
 /// Selects a presentation mode from the surface's capabilities matching the current vsync mode.
 wgpu::PresentMode select_present_mode(const wgpu::SurfaceCapabilities& capabilities) noexcept;
 

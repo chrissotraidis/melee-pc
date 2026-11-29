@@ -237,6 +237,38 @@ static void load(const char* path) {
         path, lo, hi, s_n, s_mask, s_gs_seed, s_fsc[0], s_fsc[s_n - 1], s_once ? "off" : "on");
 }
 
+/* Embedded reboot: read MELEE_SLP_PLAY again and start from its first frame. */
+void pc_slp_play_reset_for_reboot(void) {
+    free(s_in);
+    free(s_fseed);
+    free(s_fsc);
+    s_in = NULL;
+    s_fseed = NULL;
+    s_fsc = NULL;
+    s_on = -1;
+    s_once = false;
+    s_nports = 0;
+    memset(s_port, 0, sizeof s_port);
+    s_mask = 0;
+    s_first = 0;
+    s_n = 0;
+    s_gs_seed = 0;
+    memset(s_block, 0, sizeof s_block);
+    memset(s_spawn, 0, sizeof s_spawn);
+    s_k = 0;
+    s_cur = -1;
+    s_done = false;
+    s_ticks = s_bad = s_pauses = 0;
+    s_shown = INT32_MIN;
+    s_dump_dir = NULL;
+    s_dump_scale = 1.0F;
+    s_dump_last = s_dump_first = INT32_MIN;
+    s_dump_count = 0;
+    s_dump_lo = INT32_MIN;
+    s_dump_hi = INT32_MAX;
+    s_slp_path[0] = '\0';
+}
+
 bool pc_slp_play_active(void) {
     if (s_on < 0) {
         const char* p = getenv("MELEE_SLP_PLAY");

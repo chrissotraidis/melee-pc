@@ -35,4 +35,13 @@ std::shared_ptr<wgpu::ChainedStruct> SetupWindowAndGetSurfaceDescriptorCocoa(SDL
   }
   return std::move(desc);
 }
+
+std::shared_ptr<wgpu::ChainedStruct> SurfaceDescriptorForMetalLayer(void* layer) {
+  if (layer == nullptr) {
+    return nullptr;
+  }
+  std::shared_ptr<wgpu::SurfaceSourceMetalLayer> desc = std::make_shared<wgpu::SurfaceSourceMetalLayer>();
+  desc->layer = layer;
+  return std::move(desc);
+}
 } // namespace aurora::webgpu::utils

@@ -429,3 +429,15 @@ void gm_801A4510(void)
         gamestate->routing.curr_mode = next_mode;
     }
 }
+
+#ifdef TARGET_PC
+/* For embedded hosts: the routing bytes as the console's big-endian word at
+ * state_machine (0x80479D30): current mode in the high byte, current scene
+ * id in the low byte. */
+u32 pc_gm_routing_word(void)
+{
+    const struct routingInfo* routing = &state_machine.routing;
+    return ((u32) routing->curr_mode << 24) | ((u32) routing->pending_mode << 16) |
+           ((u32) routing->prev_mode << 8) | routing->curr_state_id;
+}
+#endif

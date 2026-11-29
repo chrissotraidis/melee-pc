@@ -4,6 +4,7 @@
 
 #include <atomic>
 #include <condition_variable>
+#include <cstring>
 #include <deque>
 #include <mutex>
 #include <thread>
@@ -36,6 +37,14 @@ static u8* aramToHost(u32 aramAddr, u32 length) {
 
 // melee-pc: the audio mixer decodes samples straight out of ARAM.
 extern "C" u8* aurora_aram_base(void) { return sAramBuffer; }
+
+// Embedded reboot: empty ARAM, and let the game's ARInit run again.
+extern "C" void aurora_ar_reset_for_reboot(void) {
+  if (sAramBuffer != nullptr) {
+    memset(sAramBuffer, 0, aurora::g_config.mem2Size);
+  }
+  AR_init_flag = FALSE;
+}
 
 u32 ARAlloc(u32 length) {
   u32 tmp;
@@ -74,7 +83,9 @@ u32 ARInit(u32* stack_index_addr, u32 num_entries) {
     return ARAM_STACK_START;
   }
 
-  sAramBuffer = (u8*)calloc(1, aurora::g_config.mem2Size);
+  if (sAramBuffer == nullptr) {
+    sAramBuffer = (u8*)calloc(1, aurora::g_config.mem2Size);
+  }
   if (sAramBuffer) {
     Log.debug("Initialized 0x{:X} bytes of ARAM!", aurora::g_config.mem2Size);
   } else {

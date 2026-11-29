@@ -98,6 +98,13 @@ static OSAlarm* s_alarms;
 
 void OSInitAlarm(void) {}
 
+/* Embedded reboot: the previous session's alarms point into reset memory. */
+static void reset_card_queue(void);
+void pc_os_reset_for_reboot(void) {
+    s_alarms = NULL;
+    reset_card_queue();
+}
+
 void OSCreateAlarm(OSAlarm* alarm) {
     alarm->handler = NULL;
     alarm->prev = alarm->next = NULL;
@@ -305,6 +312,11 @@ static void card_deliver(void) {
         OSRestoreInterrupts(intr);
         callback(chan, result);
     }
+}
+
+static void reset_card_queue(void) {
+    s_card_head = 0;
+    s_card_count = 0;
 }
 
 /* ---- reset / mode flags ------------------------------------------------ */

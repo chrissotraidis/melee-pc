@@ -111,7 +111,7 @@ def images(data):
     return result
 
 
-def rewrite(path):
+def rewrite(path, data_name='__melee_data', bss_name='__melee_bss'):
     data = bytearray(Path(path).read_bytes())
     for image in images(data):
         if image.filetype != 1:
@@ -126,9 +126,9 @@ def rewrite(path):
                     raise ValueError(f'uncovered Mach-O segment {segment},{name}')
                 continue
             if name in ('__data', '__const') and flags & 0xff == 0:
-                renamed = '__melee_data'
+                renamed = data_name
             elif name in ('__bss', '__common') and flags & 0xff == 1:
-                renamed = '__melee_bss'
+                renamed = bss_name
             else:
                 raise ValueError(f'uncovered writable section {segment},{name} (flags {flags:#x})')
             # Names have fixed width, so no relocations/offsets need adjustment.

@@ -8,6 +8,9 @@ void pc_launcher_configure(AuroraConfig* config);
 /* 1: disc opened, 0: user quit, -1: launcher initialization failed. */
 int pc_launcher_run(const char* command_line_disc, SDL_Window* window);
 void pc_menu_init(SDL_Window* window);
+/* Embedded hosts: settings the RmlUi menus would otherwise apply. */
+void pc_launcher_apply_runtime_prefs(void);
+void pc_launcher_set_host_prefs(float render_scale, int widescreen, bool unlock_all);
 void pc_menu_update(void);
 void pc_menu_toggle(void);
 union SDL_Event;

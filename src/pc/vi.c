@@ -37,6 +37,16 @@ extern void browser_yield(void);
 
 bool pc_exit_requested;
 
+#ifdef MELEE_EMBEDDED
+/* src/pc/main.c: the host's stop and pause requests. */
+bool pc_engine_is_paused(void);
+void pc_engine_unwind(void);
+void pc_engine_apply_input(void);
+#define PC_ENGINE_PAUSED() pc_engine_is_paused()
+#else
+#define PC_ENGINE_PAUSED() false
+#endif
+
 static u32 s_retrace_count;
 static VIRetraceCallback s_pre_cb;
 static VIRetraceCallback s_post_cb;
@@ -251,7 +261,13 @@ void pc_frame_boundary(void) {
         pc_net_match_stop();
         pc_net_disconnect();
         pc_lan_stop();
+#ifdef MELEE_EMBEDDED
+        /* Between frames: the previous frame has ended and the next has not
+         * begun, so the host can boot the game again later. */
+        pc_engine_unwind();
+#else
         exit(0);
+#endif
     }
 
 #ifdef __EMSCRIPTEN__
@@ -401,13 +417,28 @@ void pc_frame_boundary(void) {
 }
 
 void VIWaitForRetrace(void) {
+#ifdef MELEE_EMBEDDED
+    pc_engine_apply_input();
+#endif
     pc_frame_boundary();
     /* The overlay pauses the game. Melee's whole simulation hangs off this
      * call returning, so keep presenting frames and pumping input here and
      * simply do not hand one back until the menu closes. */
-    while (pc_menu_is_open() && !pc_exit_requested) {
+    while ((pc_menu_is_open() || PC_ENGINE_PAUSED()) && !pc_exit_requested) {
         pc_frame_boundary();
     }
+}
+
+/* Embedded reboot: forget the previous session's video state. */
+void pc_vi_reset_for_reboot(void) {
+    s_retrace_count = 0;
+    s_pre_cb = NULL;
+    s_post_cb = NULL;
+    s_next_fb = NULL;
+    s_current_fb = NULL;
+    s_black = 0;
+    s_in_frame = false;
+    pc_exit_requested = false;
 }
 
 u32 VIGetRetraceCount(void) {

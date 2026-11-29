@@ -118,6 +118,15 @@ typedef struct {
    * This can be set to 0 to disable allocating this region.
    */
   uint32_t mem2Size;
+
+  /*
+   * Embedded hosts on Apple platforms: a CAMetalLayer owned by the host app.
+   * When set, aurora renders into this layer, initializes no SDL video or
+   * controller subsystems, and never creates an SDL window. The host reports
+   * the layer's size through aurora_set_external_surface_size() and app
+   * lifecycle through aurora_set_external_backgrounded().
+   */
+  void* externalMetalLayer;
 } AuroraConfig;
 
 typedef struct {
@@ -136,6 +145,13 @@ typedef struct {
 
 AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config);
 void aurora_shutdown();
+/* Embedded hosts only: the layer's size in points and drawable pixels. */
+void aurora_set_external_surface_size(uint32_t width, uint32_t height, uint32_t pixelWidth, uint32_t pixelHeight,
+                                      float scale);
+/* Embedded hosts only: pauses presentation while the host is in the background. */
+void aurora_set_external_backgrounded(bool backgrounded);
+/* Embedded hosts only: render into a different host layer from now on. */
+void aurora_set_external_metal_layer(void* layer);
 const AuroraEvent* aurora_update();
 bool aurora_begin_frame();
 void aurora_end_frame();

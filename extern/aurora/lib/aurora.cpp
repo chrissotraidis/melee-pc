@@ -235,7 +235,9 @@ AuroraInfo initialize(int argc, char* argv[], const AuroraConfig& config) noexce
   if (g_config.imGuiInitCallback != nullptr) {
     g_config.imGuiInitCallback(&size);
   }
-  imgui::initialize();
+  if (!window::is_embedded()) {
+    imgui::initialize();
+  }
 #endif
 
 #ifdef AURORA_ENABLE_RMLUI
@@ -271,11 +273,15 @@ void shutdown() noexcept {
 #ifdef AURORA_ENABLE_RMLUI
   rmlui::shutdown();
 #endif
-  imgui::shutdown();
+  if (!window::is_embedded()) {
+    imgui::shutdown();
+  }
   gfx::shutdown();
   webgpu::shutdown();
 #endif
-  gamepad::shutdown();
+  if (!window::is_embedded()) {
+    gamepad::shutdown();
+  }
   window::shutdown();
 }
 
@@ -283,7 +289,9 @@ const AuroraEvent* update() noexcept {
   ZoneScoped;
   if (g_initialFrame) {
     g_initialFrame = false;
-    gamepad::initialize();
+    if (!window::is_embedded()) {
+      gamepad::initialize();
+    }
   }
 #ifdef AURORA_ENABLE_GX
   gx::update();
@@ -311,7 +319,9 @@ bool begin_frame() noexcept {
   }
 
 #ifndef __EMSCRIPTEN__
-  imgui::new_frame(window::get_window_size());
+  if (!window::is_embedded()) {
+    imgui::new_frame(window::get_window_size());
+  }
 #endif
   if (!gfx::begin_frame()) {
     return false;
@@ -457,7 +467,10 @@ void end_frame() noexcept {
 #ifdef __EMSCRIPTEN__
   imgui::DrawData imguiDrawData; // Browser controls live in the launcher.
 #else
-  auto imguiDrawData = imgui::freeze();
+  imgui::DrawData imguiDrawData;
+  if (!window::is_embedded()) {
+    imguiDrawData = imgui::freeze();
+  }
 #endif
 
   const auto& presentSource = webgpu::present_source();
@@ -740,6 +753,19 @@ void aurora_report_frame_work(uint64_t duration_ns, uint64_t target_ns) {
 
 AuroraInfo aurora_initialize(int argc, char* argv[], const AuroraConfig* config) {
   return aurora::initialize(argc, argv, *config);
+}
+
+void aurora_set_external_surface_size(uint32_t width, uint32_t height, uint32_t pixelWidth, uint32_t pixelHeight,
+                                      float scale) {
+  aurora::window::set_external_surface_size(width, height, pixelWidth, pixelHeight, scale);
+}
+
+void aurora_set_external_backgrounded(bool backgrounded) {
+  aurora::window::set_external_backgrounded(backgrounded);
+}
+
+void aurora_set_external_metal_layer(void* layer) {
+  aurora::window::set_external_metal_layer(layer);
 }
 void aurora_shutdown() {
   aurora_report_frame_work(0, 0);
