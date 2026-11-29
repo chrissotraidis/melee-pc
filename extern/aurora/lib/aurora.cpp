@@ -780,7 +780,8 @@ void aurora_dump_next_frame(const char* dir, int32_t label, float scale) {
 }
 SDL_Window* aurora_get_window() { return aurora::window::get_sdl_window(); }
 AuroraWindowSize aurora_get_window_size() {
-  return aurora::window::get_sdl_window() != nullptr ? aurora::window::get_window_size() : AuroraWindowSize{};
+  const bool hasSurface = aurora::window::get_sdl_window() != nullptr || aurora::window::is_embedded();
+  return hasSurface ? aurora::window::get_window_size() : AuroraWindowSize{};
 }
 AuroraBackend aurora_get_backend() { return aurora::g_config.desiredBackend; }
 const AuroraBackend* aurora_get_available_backends(size_t* count) {
