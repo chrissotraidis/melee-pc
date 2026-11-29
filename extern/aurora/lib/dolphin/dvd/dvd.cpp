@@ -30,6 +30,7 @@
 #include <string>
 #include <thread>
 #include <aurora/performance.h>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -104,7 +105,22 @@ public:
 
 CommandDataNod* s_disc;
 
+// Files the game has opened and not closed. Each one keeps the disc image
+// open, so closing the disc closes them; an embedded host that boots the game
+// again would otherwise keep every previous session's disc mapping.
+std::unordered_set<CommandDataBase*> s_openFiles;
+std::mutex s_openFilesLock;
+
+void closeOpenFiles() {
+  std::lock_guard lock(s_openFilesLock);
+  for (CommandDataBase* file : s_openFiles) {
+    delete file;
+  }
+  s_openFiles.clear();
+}
+
 void clearState() {
+  closeOpenFiles();
   if (s_partition != nullptr) {
     nod_free(s_partition);
     s_partition = nullptr;
@@ -1296,6 +1312,10 @@ BOOL DVDFastOpen(s32 entrynum, DVDFileInfo* fileInfo) {
 
     fileInfo->cb.userData = new CommandDataNod(handle);
   }
+  {
+    std::lock_guard lock(s_openFilesLock);
+    s_openFiles.insert(static_cast<CommandDataBase*>(fileInfo->cb.userData));
+  }
 
   atomic_store_release(fileInfo->cb.state, DVD_STATE_END);
   return TRUE;
@@ -1315,7 +1335,12 @@ BOOL DVDClose(DVDFileInfo* fileInfo) {
   }
   s_worker.drain_command(&fileInfo->cb);
   if (fileInfo->cb.userData != nullptr) {
-    delete static_cast<CommandDataBase*>(fileInfo->cb.userData);
+    auto* file = static_cast<CommandDataBase*>(fileInfo->cb.userData);
+    std::lock_guard lock(s_openFilesLock);
+    // Closing the disc may already have closed it.
+    if (s_openFiles.erase(file) != 0) {
+      delete file;
+    }
     fileInfo->cb.userData = nullptr;
   }
   atomic_store_release(fileInfo->cb.state, DVD_STATE_END);
