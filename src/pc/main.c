@@ -9,9 +9,11 @@
 #include <dolphin/os.h>
 
 #include <SDL3/SDL.h>
-#ifndef MELEE_EMBEDDED
-#include <SDL3/SDL_main.h>
+#ifdef MELEE_EMBEDDED
+/* The host app owns main(); declare SDL_SetMainReady without SDL's main. */
+#define SDL_MAIN_HANDLED
 #endif
+#include <SDL3/SDL_main.h>
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
