@@ -418,7 +418,16 @@ set_target_properties(melee PROPERTIES OUTPUT_NAME melee)
 option(MELEE_ENGINE_LIBRARY "Build the embeddable melee_engine library" OFF)
 if (MELEE_ENGINE_LIBRARY)
     set(MELEE_ENGINE_SOURCES ${PC_SOURCES})
-    list(REMOVE_ITEM MELEE_ENGINE_SOURCES src/pc/ios_dialog.m)
+    if ((IOS OR CMAKE_SYSTEM_NAME STREQUAL "iOS") AND NOT SDL_VIDEO)
+        list(APPEND MELEE_ENGINE_SOURCES src/pc/engine_sdl_stubs.c)
+        # SDL's iOS main-callbacks class compiles even without video. The
+        # engine never uses it, and its name must not collide with the host
+        # app's own SDL: Objective-C class names are global to the process.
+        if (TARGET SDL3-static)
+            target_compile_definitions(SDL3-static PRIVATE
+                SDLIosMainCallbacksDisplayLink=MeleeEngineSDLMainCallbacksDisplayLink)
+        endif ()
+    endif ()
     add_library(melee_engine SHARED ${MELEE_ENGINE_SOURCES})
     if (APPLE)
         target_sources(melee_engine PRIVATE src/pc/melee_state_macho.c)

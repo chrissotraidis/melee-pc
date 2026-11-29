@@ -9,7 +9,9 @@
 #include <dolphin/os.h>
 
 #include <SDL3/SDL.h>
+#ifndef MELEE_EMBEDDED
 #include <SDL3/SDL_main.h>
+#endif
 #include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
