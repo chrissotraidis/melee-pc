@@ -808,6 +808,10 @@ static void copy_path(char* out, size_t size, const char* in, bool trailing_slas
 static bool engine_initialize(const MeleeEngineConfig* host) {
     /* SDL's own main() normally declares this; the host app has its own. */
     SDL_SetMainReady();
+    /* The host app owns the process's signals. SDL's handlers would turn a
+     * SIGINT or SIGTERM into a quit event and end the session behind the
+     * host's back. */
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     /* MEM1 first, before graphics drivers fragment the address space. */
     OSInit();
     s_pristine_size = (size_t)(__melee_data_end - __melee_data_start);
